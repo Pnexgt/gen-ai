@@ -1,11 +1,16 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { Database, MessageSquare, BarChart3, AlertTriangle, RotateCcw } from 'lucide-react';
+import { Database, MessageSquare, BarChart3, AlertTriangle, RotateCcw, Sparkles, Brain } from 'lucide-react';
 import { useAnalysis } from '@/hooks/useAnalysis';
 import { FileUpload } from '@/components/FileUpload';
 import { ChatInterface } from '@/components/ChatInterface';
 import { StatsGrid } from '@/components/StatsGrid';
 import { ColumnTable } from '@/components/ColumnTable';
 import { IssueCard } from '@/components/IssueCard';
+import { ThemeToggle } from '@/components/ThemeToggle';
+import { ConfidenceScore } from '@/components/ConfidenceScore';
+import { AnalysisProgress } from '@/components/AnalysisProgress';
+import { DownloadReport } from '@/components/DownloadReport';
+import { AgentReasoningPanel } from '@/components/AgentReasoningPanel';
 
 const Index = () => {
   const { state, messages, uploadFile, sendMessage, resetAnalysis } = useAnalysis();
@@ -26,17 +31,29 @@ const Index = () => {
               </div>
             </div>
             
-            {state.isAnalyzed && (
-              <motion.button
-                initial={{ opacity: 0, scale: 0.9 }}
-                animate={{ opacity: 1, scale: 1 }}
-                onClick={resetAnalysis}
-                className="flex items-center gap-2 px-4 py-2 rounded-lg bg-secondary hover:bg-secondary/80 text-secondary-foreground text-sm font-medium transition-colors"
-              >
-                <RotateCcw className="w-4 h-4" />
-                New Analysis
-              </motion.button>
-            )}
+            <div className="flex items-center gap-3">
+              {state.isAnalyzed && state.eda && (
+                <DownloadReport 
+                  eda={state.eda} 
+                  issues={state.issues} 
+                  fileName={state.fileName || 'dataset'} 
+                />
+              )}
+              
+              {state.isAnalyzed && (
+                <motion.button
+                  initial={{ opacity: 0, scale: 0.9 }}
+                  animate={{ opacity: 1, scale: 1 }}
+                  onClick={resetAnalysis}
+                  className="flex items-center gap-2 px-4 py-2 rounded-lg bg-secondary hover:bg-secondary/80 text-secondary-foreground text-sm font-medium transition-colors"
+                >
+                  <RotateCcw className="w-4 h-4" />
+                  New Analysis
+                </motion.button>
+              )}
+              
+              <ThemeToggle />
+            </div>
           </div>
         </div>
       </header>
@@ -59,19 +76,29 @@ const Index = () => {
                   </p>
                 </div>
                 
-                <FileUpload
-                  onUpload={uploadFile}
-                  isUploading={state.isAnalyzing}
-                  fileName={state.fileName}
-                  error={state.error}
-                />
+                {/* Show progress when analyzing */}
+                <AnimatePresence mode="wait">
+                  {state.isAnalyzing ? (
+                    <AnalysisProgress 
+                      isAnalyzing={state.isAnalyzing} 
+                      fileName={state.fileName} 
+                    />
+                  ) : (
+                    <FileUpload
+                      onUpload={uploadFile}
+                      isUploading={state.isAnalyzing}
+                      fileName={state.fileName}
+                      error={state.error}
+                    />
+                  )}
+                </AnimatePresence>
 
                 <div className="mt-6 grid grid-cols-2 gap-4">
                   {[
                     { icon: BarChart3, label: 'Statistical Analysis', desc: 'Summaries & distributions' },
                     { icon: AlertTriangle, label: 'Issue Detection', desc: 'Missing, duplicates, outliers' },
                     { icon: MessageSquare, label: 'AI Chat', desc: 'Ask questions about data' },
-                    { icon: Database, label: 'Root Cause', desc: 'Understand why issues occur' },
+                    { icon: Brain, label: 'Root Cause', desc: 'Understand why issues occur' },
                   ].map((feature, i) => (
                     <motion.div
                       key={feature.label}
@@ -107,12 +134,24 @@ const Index = () => {
         ) : (
           /* Analysis View */
           <div className="space-y-6">
-            {/* Stats */}
-            <AnimatePresence>
+            {/* Confidence Score & Stats */}
+            <div className="grid lg:grid-cols-4 gap-4">
               {state.eda && (
-                <StatsGrid eda={state.eda} issues={state.issues} />
+                <ConfidenceScore eda={state.eda} issues={state.issues} />
               )}
-            </AnimatePresence>
+              <div className="lg:col-span-3">
+                <AnimatePresence>
+                  {state.eda && (
+                    <StatsGrid eda={state.eda} issues={state.issues} />
+                  )}
+                </AnimatePresence>
+              </div>
+            </div>
+
+            {/* Agent Reasoning Panel */}
+            {state.eda && (
+              <AgentReasoningPanel eda={state.eda} issues={state.issues} />
+            )}
 
             <div className="grid lg:grid-cols-5 gap-6">
               {/* Left: Analysis Results */}
@@ -125,11 +164,27 @@ const Index = () => {
                 {/* Issues */}
                 {state.issues.length > 0 && (
                   <div>
-                    <div className="flex items-center gap-2 mb-4">
-                      <AlertTriangle className="w-5 h-5 text-severity-high" />
-                      <h2 className="text-lg font-bold text-foreground">
-                        Data Quality Issues ({state.issues.length})
-                      </h2>
+                    <div className="flex items-center justify-between mb-4">
+                      <div className="flex items-center gap-2">
+                        <AlertTriangle className="w-5 h-5 text-severity-high" />
+                        <h2 className="text-lg font-bold text-foreground">
+                          Data Quality Issues ({state.issues.length})
+                        </h2>
+                      </div>
+                      <div className="flex items-center gap-2 text-sm">
+                        <span className="flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full bg-severity-high" />
+                          <span className="text-muted-foreground">{state.issues.filter(i => i.severity === 'HIGH').length} Critical</span>
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full bg-severity-medium" />
+                          <span className="text-muted-foreground">{state.issues.filter(i => i.severity === 'MEDIUM').length} Moderate</span>
+                        </span>
+                        <span className="flex items-center gap-1">
+                          <span className="w-2 h-2 rounded-full bg-severity-low" />
+                          <span className="text-muted-foreground">{state.issues.filter(i => i.severity === 'LOW').length} Minor</span>
+                        </span>
+                      </div>
                     </div>
                     <div className="grid gap-4">
                       {state.issues.map((issue, index) => (
@@ -147,6 +202,7 @@ const Index = () => {
                     <div className="px-4 py-3 border-b border-border bg-muted/30 flex items-center gap-2">
                       <MessageSquare className="w-4 h-4 text-primary" />
                       <h3 className="font-semibold text-foreground">AI Assistant</h3>
+                      <Sparkles className="w-3 h-3 text-accent ml-auto" />
                     </div>
                     <div className="h-[calc(100%-52px)]">
                       <ChatInterface
