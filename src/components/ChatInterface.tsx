@@ -2,6 +2,7 @@ import { useState, useRef, useEffect } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Send, Bot, User, Sparkles } from 'lucide-react';
 import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import type { ChatMessage } from '@/types/analysis';
 
 interface ChatInterfaceProps {
@@ -56,17 +57,25 @@ export function ChatInterface({ messages, onSendMessage, isAnalyzed }: ChatInter
                   <Bot className="w-4 h-4 text-primary-foreground" />
                 </div>
               )}
-              
+
               <div
-                className={`max-w-[80%] rounded-2xl px-4 py-3 ${
-                  message.role === 'user'
+                className={`max-w-[80%] rounded-2xl px-4 py-3 ${message.role === 'user'
                     ? 'gradient-primary text-primary-foreground'
                     : 'bg-card border border-border shadow-sm'
-                }`}
+                  }`}
               >
+                {/* Intent Badge */}
+                {message.intent && message.role === 'assistant' && (
+                  <div className="mb-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-primary/10 text-primary border border-primary/20">
+                    <Sparkles className="w-3 h-3 mr-1" />
+                    {message.intent}
+                  </div>
+                )}
+
                 {message.role === 'assistant' ? (
                   <div className="prose prose-sm max-w-none dark:prose-invert prose-headings:text-foreground prose-p:text-foreground prose-strong:text-foreground prose-li:text-foreground">
                     <ReactMarkdown
+                      remarkPlugins={[remarkGfm]}
                       components={{
                         table: ({ children }) => (
                           <div className="overflow-x-auto my-3">

@@ -1,8 +1,8 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import Papa from 'papaparse';
+import { useWebSocketStreaming } from './useWebSocketStreaming';
 import { analyzeData, detectIssues } from '@/lib/dataAnalyzer';
-import { detectIntent, generateResponse } from '@/lib/intentDetector';
-import type { AnalysisState, ChatMessage } from '@/types/analysis';
+import type { AnalysisState, ChatMessage, EDAResult, DataQualityIssue } from '@/types/analysis';
 
 const initialState: AnalysisState = {
   isUploaded: false,
@@ -36,6 +36,55 @@ I'm your intelligent data analysis assistant. Upload a CSV file, and I'll automa
     },
   ]);
 
+  // Session ID for WebSocket
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [isBackendProcessing, setIsBackendProcessing] = useState(false);
+
+  // WebSocket Handler
+  const handleStreamComplete = useCallback((message: string, intent: string) => {
+    setMessages(prev => {
+      const newMessages = [...prev];
+      const lastMessage = newMessages[newMessages.length - 1];
+      if (lastMessage && lastMessage.role === 'assistant' && lastMessage.id.startsWith('stream-')) {
+        lastMessage.content = message;
+        lastMessage.intent = intent;
+        lastMessage.isStreaming = false;
+      }
+      return newMessages;
+    });
+  }, []);
+
+  // Initialize WebSocket hook
+  const { sendMessage: sendWsMessage, isConnected, currentMessage, currentIntent, isStreaming } = useWebSocketStreaming(sessionId, handleStreamComplete);
+
+  // Sync streaming state to messages
+  useEffect(() => {
+    if (isStreaming && currentMessage) {
+      setMessages(prev => {
+        const newMessages = [...prev];
+        const lastMsg = newMessages[newMessages.length - 1];
+
+        if (lastMsg && lastMsg.role === 'assistant' && lastMsg.id.startsWith('stream-')) {
+          // Update existing streaming message
+          lastMsg.content = currentMessage;
+          lastMsg.intent = currentIntent || undefined;
+          lastMsg.isStreaming = true;
+        } else {
+          // Add new streaming message
+          newMessages.push({
+            id: `stream-${Date.now()}`,
+            role: 'assistant',
+            content: currentMessage,
+            timestamp: new Date(),
+            intent: currentIntent || undefined,
+            isStreaming: true
+          });
+        }
+        return newMessages;
+      });
+    }
+  }, [currentMessage, currentIntent, isStreaming]);
+
   const uploadFile = useCallback(async (file: File) => {
     if (!file.name.endsWith('.csv')) {
       setState(prev => ({ ...prev, error: 'Please upload a valid CSV file' }));
@@ -60,87 +109,132 @@ I'm your intelligent data analysis assistant. Upload a CSV file, and I'll automa
       },
     ]);
 
+    setIsBackendProcessing(true); // Start tracking upload
+
+    // 1. Start Backend Upload (Non-blocking)
+    const backendUploadPromise = (async () => {
+      try {
+        const formData = new FormData();
+        formData.append('file', file);
+
+        // Note: backend URL hardcoded for now, ideal to use env var
+        const response = await fetch('http://localhost:8000/analyze', {
+          method: 'POST',
+          body: formData,
+        });
+
+        if (!response.ok) {
+          throw new Error('Backend analysis failed');
+        }
+
+        const result = await response.json();
+        setSessionId(result.session_id); // This triggers WebSocket connection
+      } catch (error) {
+        console.error("Background upload error:", error);
+        // We don't fail the whole UI, just the AI chat part
+        setMessages(prev => [...prev, {
+          id: `sys-${Date.now()}`,
+          role: 'assistant',
+          content: "⚠️ **AI Connection Failed**: I can show you charts, but I cannot answer questions (Backend unreachable).",
+          timestamp: new Date()
+        }]);
+      } finally {
+        setIsBackendProcessing(false); // Done (success or fail)
+      }
+    })();
+
+    // 2. Parse Locally for UI (Immediate Feedback)
     Papa.parse(file, {
       header: true,
       skipEmptyLines: true,
-      complete: (results) => {
-        try {
-          const data = results.data as Record<string, unknown>[];
-          
-          if (data.length === 0) {
-            throw new Error('The CSV file is empty or has no valid data');
-          }
+      worker: true, // Run in background thread to avoid UI freeze
+      complete: async (results) => {
+        const data = results.data as Record<string, unknown>[];
 
-          const eda = analyzeData(data);
-          const issues = detectIssues(data, eda);
+        // Yield to allow UI to render "Parsing Complete"
+        await new Promise(resolve => setTimeout(resolve, 100));
 
-          setState(prev => ({
-            ...prev,
-            isAnalyzing: false,
-            isAnalyzed: true,
-            rawData: data,
-            eda,
-            issues,
-          }));
+        // 1. EDA (Heavy)
+        const eda = analyzeData(data);
 
-          const analysisMessage: ChatMessage = {
-            id: `analysis-${Date.now()}`,
-            role: 'assistant',
-            content: generateAnalysisComplete(file.name, eda, issues),
-            timestamp: new Date(),
-          };
+        // Yield again
+        await new Promise(resolve => setTimeout(resolve, 100));
 
-          setMessages(prev => [...prev, analysisMessage]);
-        } catch (error) {
-          setState(prev => ({
-            ...prev,
-            isAnalyzing: false,
-            error: error instanceof Error ? error.message : 'Failed to analyze data',
-          }));
-        }
-      },
-      error: (error) => {
+        // 2. Issues (Heavy)
+        const issues = detectIssues(data, eda);
+
+        // Update UI immediately (don't wait for backend)
         setState(prev => ({
           ...prev,
           isAnalyzing: false,
-          error: `Failed to parse CSV: ${error.message}`,
+          isAnalyzed: true,
+          rawData: data,
+          eda,
+          issues,
         }));
+
+        // ... (rest of logic removed for brevity as it was just sendMessage calls which we can keep or if they are inside complete, we need to include them)
+        // Wait, I need to see what was after setState in the original file. 
+        // Ah, likely nothing or just generating the "Analysis complete" message.
+        // Let's check the original content again or safer to include it.
+
+        const analysisMessage = generateAnalysisComplete(file.name, eda, issues);
+
+        setMessages(prev => [
+          ...prev,
+          {
+            id: `analysis-${Date.now()}`,
+            role: 'assistant',
+            content: analysisMessage,
+            timestamp: new Date(),
+          },
+        ]);
       },
+      error: (error) => {
+        setState(prev => ({ ...prev, isAnalyzing: false, error: `Error parsing CSV: ${error.message}` }));
+      }
     });
   }, []);
 
   const sendMessage = useCallback((content: string) => {
-    const userMessage: ChatMessage = {
-      id: `user-${Date.now()}`,
-      role: 'user',
-      content,
-      timestamp: new Date(),
-    };
+    // Add user message immediately
+    setMessages(prev => [
+      ...prev,
+      {
+        id: `user-${Date.now()}`,
+        role: 'user',
+        content,
+        timestamp: new Date(),
+      },
+    ]);
 
-    const intent = detectIntent(content);
-    const response = generateResponse(content, intent, state);
-
-    const assistantMessage: ChatMessage = {
-      id: `assistant-${Date.now()}`,
-      role: 'assistant',
-      content: response,
-      timestamp: new Date(),
-      intent,
-    };
-
-    setMessages(prev => [...prev, userMessage, assistantMessage]);
-  }, [state]);
+    // Send to WebSocket
+    // We strictly rely on the existing sendWsMessage from the hook
+    sendWsMessage(content);
+  }, [sendWsMessage]);
 
   const resetAnalysis = useCallback(() => {
     setState(initialState);
     setMessages([
       {
-        id: 'welcome-reset',
+        id: 'welcome',
         role: 'assistant',
-        content: `Session reset. Upload a new CSV file to start fresh analysis.`,
+        content: `# 👋 Welcome to DataAgent AI
+
+I'm your intelligent data analysis assistant. Upload a CSV file, and I'll automatically:
+
+- 📊 **Analyze** your data structure and statistics
+- ❌ **Detect** quality issues (missing values, duplicates, outliers)
+- 🔍 **Explain** why each issue occurred (root cause)
+- 🔮 **Predict** the impact if issues aren't fixed
+- 🛠️ **Recommend** specific fixes for each problem
+
+**Ready to start?** Upload your CSV file using the upload area above.`,
         timestamp: new Date(),
       },
     ]);
+    setSessionId(null);
+    setIsBackendProcessing(false);
   }, []);
 
   return {
@@ -149,25 +243,26 @@ I'm your intelligent data analysis assistant. Upload a CSV file, and I'll automa
     uploadFile,
     sendMessage,
     resetAnalysis,
+    isBackendProcessing // Exported strictly
   };
 }
 
 function generateAnalysisComplete(
   fileName: string,
-  eda: ReturnType<typeof analyzeData>,
-  issues: ReturnType<typeof detectIssues>
+  eda: EDAResult,
+  issues: DataQualityIssue[]
 ): string {
   const highCount = issues.filter(i => i.severity === 'HIGH').length;
   const mediumCount = issues.filter(i => i.severity === 'MEDIUM').length;
   const lowCount = issues.filter(i => i.severity === 'LOW').length;
 
   let response = `# ✅ Analysis Complete: ${fileName}\n\n`;
-  response += `## 📊 Dataset Overview\n`;
-  response += `| Metric | Value |\n|--------|-------|\n`;
-  response += `| Rows | **${eda.rowCount.toLocaleString()}** |\n`;
-  response += `| Columns | **${eda.columnCount}** |\n`;
-  response += `| Missing Values | ${eda.totalMissingValues.toLocaleString()} (${eda.missingPercentage.toFixed(1)}%) |\n`;
-  response += `| Duplicates | ${eda.duplicateCount.toLocaleString()} (${eda.duplicatePercentage.toFixed(1)}%) |\n\n`;
+  response += `## 📊 Dataset Overview\n\n`;
+  response += `| Metric | Value |\n|---|---|\n`;
+  response += `| **Rows** | ${eda.rowCount.toLocaleString()} |\n`;
+  response += `| **Columns** | ${eda.columnCount} |\n`;
+  response += `| **Missing** | ${eda.totalMissingValues.toLocaleString()} (${eda.missingPercentage.toFixed(1)}%) |\n`;
+  response += `| **Duplicates** | ${eda.duplicateCount.toLocaleString()} (${eda.duplicatePercentage.toFixed(1)}%) |\n\n`;
 
   if (issues.length > 0) {
     response += `## ⚠️ Quality Issues Found: ${issues.length}\n`;

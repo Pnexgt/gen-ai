@@ -11,8 +11,7 @@ const analysisSteps = [
   { id: 'parse', label: 'Parsing CSV structure', icon: FileSearch },
   { id: 'analyze', label: 'Analyzing data types', icon: BarChart3 },
   { id: 'detect', label: 'Detecting quality issues', icon: AlertTriangle },
-  { id: 'reason', label: 'Generating root causes', icon: Brain },
-  { id: 'complete', label: 'Preparing recommendations', icon: Sparkles },
+  { id: 'complete', label: 'Generating insights', icon: Sparkles },
 ];
 
 export function AnalysisProgress({ isAnalyzing, fileName }: AnalysisProgressProps) {
@@ -26,7 +25,7 @@ export function AnalysisProgress({ isAnalyzing, fileName }: AnalysisProgressProp
       return;
     }
 
-    const stepDuration = 600;
+    const stepDuration = 250;
     const intervals: NodeJS.Timeout[] = [];
 
     analysisSteps.forEach((_, index) => {
@@ -79,16 +78,14 @@ export function AnalysisProgress({ isAnalyzing, fileName }: AnalysisProgressProp
                 initial={{ opacity: 0, x: -10 }}
                 animate={{ opacity: 1, x: 0 }}
                 transition={{ delay: index * 0.1 }}
-                className={`flex items-center gap-3 p-3 rounded-lg transition-colors ${
-                  isCurrent ? 'bg-primary/10 border border-primary/30' :
+                className={`flex items-center gap-3 p-3 rounded-lg transition-colors ${isCurrent ? 'bg-primary/10 border border-primary/30' :
                   isCompleted ? 'bg-severity-low/10' : 'bg-muted/30'
-                }`}
+                  }`}
               >
-                <div className={`w-8 h-8 rounded-full flex items-center justify-center ${
-                  isCompleted ? 'bg-severity-low text-white' :
+                <div className={`w-8 h-8 rounded-full flex items-center justify-center ${isCompleted ? 'bg-severity-low text-white' :
                   isCurrent ? 'bg-primary text-primary-foreground' :
-                  'bg-muted text-muted-foreground'
-                }`}>
+                    'bg-muted text-muted-foreground'
+                  }`}>
                   {isCompleted ? (
                     <Check className="w-4 h-4" />
                   ) : isCurrent ? (
@@ -102,9 +99,8 @@ export function AnalysisProgress({ isAnalyzing, fileName }: AnalysisProgressProp
                     <Icon className="w-4 h-4" />
                   )}
                 </div>
-                <span className={`text-sm font-medium ${
-                  isPending ? 'text-muted-foreground' : 'text-foreground'
-                }`}>
+                <span className={`text-sm font-medium ${isPending ? 'text-muted-foreground' : 'text-foreground'
+                  }`}>
                   {step.label}
                 </span>
                 {isCurrent && (

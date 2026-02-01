@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { Database, MessageSquare, BarChart3, AlertTriangle, RotateCcw, Sparkles, Brain } from 'lucide-react';
+import { Database, MessageSquare, BarChart3, AlertTriangle, RotateCcw, Sparkles, Brain, Bot } from 'lucide-react';
 import { useAnalysis } from '@/hooks/useAnalysis';
 import { FileUpload } from '@/components/FileUpload';
 import { ChatInterface } from '@/components/ChatInterface';
@@ -8,12 +8,11 @@ import { ColumnTable } from '@/components/ColumnTable';
 import { IssueCard } from '@/components/IssueCard';
 import { ThemeToggle } from '@/components/ThemeToggle';
 import { ConfidenceScore } from '@/components/ConfidenceScore';
-import { AnalysisProgress } from '@/components/AnalysisProgress';
 import { DownloadReport } from '@/components/DownloadReport';
 import { AgentReasoningPanel } from '@/components/AgentReasoningPanel';
 
 const Index = () => {
-  const { state, messages, uploadFile, sendMessage, resetAnalysis } = useAnalysis();
+  const { state, messages, uploadFile, sendMessage, resetAnalysis, isBackendProcessing } = useAnalysis();
 
   return (
     <div className="min-h-screen bg-background">
@@ -23,23 +22,23 @@ const Index = () => {
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl gradient-hero flex items-center justify-center shadow-glow">
-                <Database className="w-5 h-5 text-primary-foreground" />
+                <Bot className="w-5 h-5 text-primary-foreground" />
               </div>
               <div>
                 <h1 className="text-xl font-bold text-foreground">DataAgent AI</h1>
                 <p className="text-xs text-muted-foreground">Intelligent Data Analysis</p>
               </div>
             </div>
-            
+
             <div className="flex items-center gap-3">
               {state.isAnalyzed && state.eda && (
-                <DownloadReport 
-                  eda={state.eda} 
-                  issues={state.issues} 
-                  fileName={state.fileName || 'dataset'} 
+                <DownloadReport
+                  eda={state.eda}
+                  issues={state.issues}
+                  fileName={state.fileName || 'dataset'}
                 />
               )}
-              
+
               {state.isAnalyzed && (
                 <motion.button
                   initial={{ opacity: 0, scale: 0.9 }}
@@ -51,7 +50,7 @@ const Index = () => {
                   New Analysis
                 </motion.button>
               )}
-              
+
               <ThemeToggle />
             </div>
           </div>
@@ -75,23 +74,13 @@ const Index = () => {
                     Drop a CSV file to start comprehensive analysis
                   </p>
                 </div>
-                
-                {/* Show progress when analyzing */}
-                <AnimatePresence mode="wait">
-                  {state.isAnalyzing ? (
-                    <AnalysisProgress 
-                      isAnalyzing={state.isAnalyzing} 
-                      fileName={state.fileName} 
-                    />
-                  ) : (
-                    <FileUpload
-                      onUpload={uploadFile}
-                      isUploading={state.isAnalyzing}
-                      fileName={state.fileName}
-                      error={state.error}
-                    />
-                  )}
-                </AnimatePresence>
+
+                <FileUpload
+                  onUpload={uploadFile}
+                  isUploading={state.isAnalyzing}
+                  fileName={state.fileName}
+                  error={state.error}
+                />
 
                 <div className="mt-6 grid grid-cols-2 gap-4">
                   {[

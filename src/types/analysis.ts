@@ -16,6 +16,7 @@ export interface StatisticalSummary {
   std: number;
   q1: number;
   q3: number;
+  outlierCount: number;
 }
 
 export interface DataQualityIssue {
@@ -60,13 +61,14 @@ export interface ChatMessage {
   content: string;
   timestamp: Date;
   intent?: string;
+  isStreaming?: boolean;
 }
 
-export type Intent = 
-  | 'severity' 
-  | 'impact' 
-  | 'fix' 
-  | 'root_cause' 
-  | 'summary' 
-  | 'column_info' 
+export type Intent =
+  | 'severity'
+  | 'impact'
+  | 'fix'
+  | 'root_cause'
+  | 'summary'
+  | 'column_info'
   | 'general';

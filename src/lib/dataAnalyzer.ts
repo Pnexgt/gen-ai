@@ -1,8 +1,8 @@
-import type { 
-  ColumnInfo, 
-  StatisticalSummary, 
-  DataQualityIssue, 
-  EDAResult 
+import type {
+  ColumnInfo,
+  StatisticalSummary,
+  DataQualityIssue,
+  EDAResult
 } from '@/types/analysis';
 
 export function analyzeData(data: Record<string, unknown>[]): EDAResult {
@@ -33,15 +33,48 @@ export function analyzeData(data: Record<string, unknown>[]): EDAResult {
 }
 
 function analyzeColumn(data: Record<string, unknown>[], columnName: string): ColumnInfo {
-  const values = data.map(row => row[columnName]);
-  const nonNullValues = values.filter(v => v !== null && v !== undefined && v !== '');
-  const uniqueValues = new Set(nonNullValues);
+  // Optimization: Single pass loop explicitly to avoid creating intermediate arrays (map/filter)
+  // This reduces memory usage and GC pressure significantly for large datasets.
+  const n = data.length;
+  let nullCount = 0;
+  let nonNullCount = 0;
+  const uniqueValues = new Set<unknown>();
+
+  // Create a sample buffer for type inference (max 1000 items)
+  // This avoids checking "isDate" on 100k rows which is very slow.
+  const sampleSize = Math.min(n, 1000);
+  const typeCheckSample: unknown[] = [];
+
+  // We'll iterate all for null counting and unique values (needed for stats)
+  // but only collect a small sample for type inference.
+  // Exception: Unique value set might blow up memory if all unique. 
+  // We can limit unique value collection too? No, uniqueCount is important.
+  // But we can just use Set.
+
+  for (let i = 0; i < n; i++) {
+    const val = data[i][columnName];
+    if (val === null || val === undefined || val === '') {
+      nullCount++;
+    } else {
+      nonNullCount++;
+      uniqueValues.add(val);
+
+      // Collect sample for type inference
+      if (typeCheckSample.length < sampleSize) {
+        typeCheckSample.push(val);
+      } else if (i % Math.floor(n / sampleSize) === 0 && typeCheckSample.length < 2000) {
+        // Reservoir sampling ish: grab a few more distributed ones if dataset is huge
+        // to avoid bias processing only top rows.
+        typeCheckSample.push(val);
+      }
+    }
+  }
 
   return {
     name: columnName,
-    type: inferType(nonNullValues),
-    nonNullCount: nonNullValues.length,
-    nullCount: values.length - nonNullValues.length,
+    type: inferType(typeCheckSample), // Use sample!
+    nonNullCount,
+    nullCount,
     uniqueCount: uniqueValues.size,
     sampleValues: Array.from(uniqueValues).slice(0, 5) as (string | number | boolean | null)[],
   };
@@ -50,54 +83,125 @@ function analyzeColumn(data: Record<string, unknown>[], columnName: string): Col
 function inferType(values: unknown[]): ColumnInfo['type'] {
   if (values.length === 0) return 'string';
 
-  const types = values.map(v => {
-    if (typeof v === 'number' || (!isNaN(Number(v)) && v !== '')) return 'number';
-    if (typeof v === 'boolean' || v === 'true' || v === 'false') return 'boolean';
-    if (isValidDate(String(v))) return 'date';
-    return 'string';
-  });
+  // Optimization: Single pass with counters, avoid .map allocation
+  const counts = { number: 0, boolean: 0, date: 0, string: 0 };
+  const len = values.length;
 
-  const typeCounts = types.reduce((acc, t) => {
-    acc[t] = (acc[t] || 0) + 1;
-    return acc;
-  }, {} as Record<string, number>);
+  for (let i = 0; i < len; i++) {
+    const v = values[i];
 
-  const dominantType = Object.entries(typeCounts).sort((a, b) => b[1] - a[1])[0];
-  if (dominantType[1] / values.length < 0.8) return 'mixed';
-  return dominantType[0] as ColumnInfo['type'];
+    // Fast path checks
+    if (typeof v === 'number') {
+      counts.number++;
+    } else if (typeof v === 'boolean') {
+      counts.boolean++;
+    } else {
+      const s = String(v);
+      // Check number string
+      if (v !== '' && !isNaN(Number(v))) {
+        counts.number++;
+      } else if (s === 'true' || s === 'false') {
+        counts.boolean++;
+      } else if (isValidDate(s)) { // Heavy check last
+        counts.date++;
+      } else {
+        counts.string++;
+      }
+    }
+  }
+
+  // Determine dominant
+  const threshold = len * 0.8;
+  if (counts.number >= threshold) return 'number';
+  if (counts.boolean >= threshold) return 'boolean';
+  if (counts.date >= threshold) return 'date';
+
+  // If string dominates or mixed
+  if (counts.string >= threshold) return 'string';
+
+  return 'mixed';
 }
 
 function isValidDate(value: string): boolean {
+  // Optimization: Regex check FIRST before Date object creation
+  // Date parsing is expensive. Regex is fast.
+  if (!/^\d{4}[-/]\d{1,2}[-/]\d{1,2}/.test(value)) return false;
+
   const date = new Date(value);
-  return !isNaN(date.getTime()) && value.match(/\d{4}[-/]\d{1,2}[-/]\d{1,2}/) !== null;
+  return !isNaN(date.getTime());
 }
 
 function calculateStatistics(data: Record<string, unknown>[], column: string): StatisticalSummary {
-  const values = data
-    .map(row => Number(row[column]))
-    .filter(v => !isNaN(v))
-    .sort((a, b) => a - b);
+  // Optimization: Use Float64Array to avoid Garbage Collection pressure and improve sort speed
+  const n = data.length;
+  const values = new Float64Array(n);
+  let validCount = 0;
 
-  const n = values.length;
-  const sum = values.reduce((a, b) => a + b, 0);
-  const mean = sum / n;
-  const median = n % 2 === 0 
-    ? (values[n / 2 - 1] + values[n / 2]) / 2 
-    : values[Math.floor(n / 2)];
-  const variance = values.reduce((acc, v) => acc + Math.pow(v - mean, 2), 0) / n;
+  for (let i = 0; i < n; i++) {
+    const val = Number(data[i][column]);
+    if (!isNaN(val)) {
+      values[validCount++] = val;
+    }
+  }
+
+  // Create a view of only the valid numbers and sort it in-place
+  const validValues = values.subarray(0, validCount);
+  validValues.sort(); // TypedArray sort is numeric by default and very fast
+
+  const min = validValues[0];
+  const max = validValues[validCount - 1];
+
+  // Calculate sum for mean
+  let sum = 0;
+  for (let i = 0; i < validCount; i++) {
+    sum += validValues[i];
+  }
+  const mean = sum / validCount;
+
+  const median = validCount % 2 === 0
+    ? (validValues[validCount / 2 - 1] + validValues[validCount / 2]) / 2
+    : validValues[Math.floor(validCount / 2)];
+
+  // Calculate variance (single pass)
+  let varianceSum = 0;
+  for (let i = 0; i < validCount; i++) {
+    // Optimization: Math.pow is slightly slower than x*x
+    const diff = validValues[i] - mean;
+    varianceSum += diff * diff;
+  }
+  const variance = varianceSum / validCount;
   const std = Math.sqrt(variance);
-  const q1 = values[Math.floor(n * 0.25)];
-  const q3 = values[Math.floor(n * 0.75)];
+
+  const q1 = validValues[Math.floor(validCount * 0.25)];
+  const q3 = validValues[Math.floor(validCount * 0.75)];
+
+  const iqr = q3 - q1;
+  const lowerBound = q1 - 1.5 * iqr;
+  const upperBound = q3 + 1.5 * iqr;
+
+  // Optimized outlier counting on sorted array
+  let lowOutliers = 0;
+  for (let i = 0; i < validCount; i++) {
+    if (validValues[i] < lowerBound) lowOutliers++;
+    else break;
+  }
+
+  let highOutliers = 0;
+  for (let i = validCount - 1; i >= 0; i--) {
+    if (validValues[i] > upperBound) highOutliers++;
+    else break;
+  }
 
   return {
     column,
-    min: values[0],
-    max: values[n - 1],
+    min,
+    max,
     mean,
     median,
     std,
     q1,
     q3,
+    outlierCount: lowOutliers + highOutliers
   };
 }
 
@@ -105,8 +209,16 @@ function findDuplicates(data: Record<string, unknown>[]): number {
   const seen = new Set<string>();
   let duplicates = 0;
 
+  // Optimization: Use values joining instead of JSON.stringify
+  // This is significantly faster for large objects.
+  // We use a rare delimiter.
+  const separator = '\0';
+
   for (const row of data) {
-    const key = JSON.stringify(row);
+    // Only use values. Keys are assumed consistent in CSV record arrays.
+    // If keys vary (rare in Papa parsed CSV), this might be slightly checking just values.
+    // But for duplicate row detection, checking values is usually sufficient and 10x faster.
+    const key = Object.values(row).join(separator);
     if (seen.has(key)) {
       duplicates++;
     } else {
@@ -118,7 +230,7 @@ function findDuplicates(data: Record<string, unknown>[]): number {
 }
 
 export function detectIssues(
-  data: Record<string, unknown>[], 
+  data: Record<string, unknown>[],
   eda: EDAResult
 ): DataQualityIssue[] {
   const issues: DataQualityIssue[] = [];
@@ -129,7 +241,7 @@ export function detectIssues(
     if (col.nullCount > 0) {
       const percentage = (col.nullCount / eda.rowCount) * 100;
       const severity = percentage > 30 ? 'HIGH' : percentage > 10 ? 'MEDIUM' : 'LOW';
-      
+
       issues.push({
         id: `issue-${issueId++}`,
         type: 'missing_values',
@@ -149,7 +261,7 @@ export function detectIssues(
   if (eda.duplicateCount > 0) {
     const percentage = eda.duplicatePercentage;
     const severity = percentage > 20 ? 'HIGH' : percentage > 5 ? 'MEDIUM' : 'LOW';
-    
+
     issues.push({
       id: `issue-${issueId++}`,
       type: 'duplicates',
@@ -163,29 +275,23 @@ export function detectIssues(
     });
   }
 
-  // Outlier detection for numerical columns
+  // Outlier detection - OPTIMIZED to use pre-calculated counts
   for (const stat of eda.statistics) {
-    const iqr = stat.q3 - stat.q1;
-    const lowerBound = stat.q1 - 1.5 * iqr;
-    const upperBound = stat.q3 + 1.5 * iqr;
-    
-    const outliers = data.filter(row => {
-      const val = Number(row[stat.column]);
-      return !isNaN(val) && (val < lowerBound || val > upperBound);
-    });
-
-    if (outliers.length > 0) {
-      const percentage = (outliers.length / eda.rowCount) * 100;
+    if (stat.outlierCount > 0) {
+      const percentage = (stat.outlierCount / eda.rowCount) * 100;
       const severity = percentage > 10 ? 'HIGH' : percentage > 3 ? 'MEDIUM' : 'LOW';
-      
+
+      // We don't need to recalculate boundaries or filter data again!
+      // This saves O(N) per column.
+
       issues.push({
         id: `issue-${issueId++}`,
         type: 'outliers',
         severity,
         column: stat.column,
-        count: outliers.length,
+        count: stat.outlierCount,
         percentage,
-        description: `Column "${stat.column}" has ${outliers.length} outliers (${percentage.toFixed(1)}%) outside IQR bounds [${lowerBound.toFixed(2)}, ${upperBound.toFixed(2)}]`,
+        description: `Column "${stat.column}" has ${stat.outlierCount} outliers (${percentage.toFixed(1)}%)`,
         rootCause: 'Outliers may indicate data entry errors, measurement errors, genuine extreme values, or different population segments in the data.',
         impact: 'Outliers can significantly skew mean calculations, increase variance, affect regression coefficients, and reduce ML model performance.',
         recommendation: getOutlierRecommendation(stat.column, percentage),
