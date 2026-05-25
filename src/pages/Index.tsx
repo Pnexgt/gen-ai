@@ -1,5 +1,5 @@
 import { motion, AnimatePresence } from 'framer-motion';
-import { Database, MessageSquare, BarChart3, AlertTriangle, RotateCcw, Sparkles, Brain, Bot } from 'lucide-react';
+import { Database, MessageSquare, BarChart3, AlertTriangle, RotateCcw, Sparkles, Brain, Bot, Download } from 'lucide-react';
 import { useAnalysis } from '@/hooks/useAnalysis';
 import { FileUpload } from '@/components/FileUpload';
 import { ChatInterface } from '@/components/ChatInterface';
@@ -10,19 +10,36 @@ import { ThemeToggle } from '@/components/ThemeToggle';
 import { ConfidenceScore } from '@/components/ConfidenceScore';
 import { DownloadReport } from '@/components/DownloadReport';
 import { AgentReasoningPanel } from '@/components/AgentReasoningPanel';
+import { AgentReasoning } from '@/components/AgentReasoning';
+import Papa from 'papaparse';
 
 const Index = () => {
-  const { state, messages, uploadFile, sendMessage, resetAnalysis, isBackendProcessing } = useAnalysis();
+  const { state, messages, uploadFile, sendMessage, resetAnalysis, isConnected } = useAnalysis();
+
+  const handleDownload = () => {
+    const csv = Papa.unparse(state.rawData);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const link = document.createElement('a');
+    if (link.download !== undefined) {
+      const url = URL.createObjectURL(blob);
+      link.setAttribute('href', url);
+      link.setAttribute('download', 'analyzed_data.csv');
+      link.style.visibility = 'hidden';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+  };
 
   return (
-    <div className="min-h-screen bg-background">
+    <div className="min-h-screen bg-background transition-colors duration-300">
       {/* Header */}
       <header className="sticky top-0 z-50 border-b border-border bg-card/80 backdrop-blur-lg">
         <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex items-center justify-between h-16">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-xl gradient-hero flex items-center justify-center shadow-glow">
-                <Bot className="w-5 h-5 text-primary-foreground" />
+              <div className="w-10 h-10 rounded-xl flex items-center justify-center overflow-hidden">
+                <img src="/logo.png" alt="Agent AI Logo" className="w-full h-full object-cover" />
               </div>
               <div>
                 <h1 className="text-xl font-bold text-foreground">DataAgent AI</h1>
@@ -31,27 +48,39 @@ const Index = () => {
             </div>
 
             <div className="flex items-center gap-3">
-              {state.isAnalyzed && state.eda && (
-                <DownloadReport
-                  eda={state.eda}
-                  issues={state.issues}
-                  fileName={state.fileName || 'dataset'}
-                />
-              )}
+              <ThemeToggle />
 
               {state.isAnalyzed && (
-                <motion.button
-                  initial={{ opacity: 0, scale: 0.9 }}
-                  animate={{ opacity: 1, scale: 1 }}
-                  onClick={resetAnalysis}
-                  className="flex items-center gap-2 px-4 py-2 rounded-lg bg-secondary hover:bg-secondary/80 text-secondary-foreground text-sm font-medium transition-colors"
-                >
-                  <RotateCcw className="w-4 h-4" />
-                  New Analysis
-                </motion.button>
-              )}
+                <>
+                  {state.eda && (
+                    <DownloadReport
+                      eda={state.eda}
+                      issues={state.issues}
+                      fileName={state.fileName || 'dataset'}
+                    />
+                  )}
 
-              <ThemeToggle />
+                  <motion.button
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    onClick={handleDownload}
+                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-secondary hover:bg-secondary/80 text-secondary-foreground text-sm font-medium transition-colors border border-border"
+                  >
+                    <Download className="w-4 h-4" />
+                    <span className="hidden sm:inline">Export CSV</span>
+                  </motion.button>
+
+                  <motion.button
+                    initial={{ opacity: 0, scale: 0.9 }}
+                    animate={{ opacity: 1, scale: 1 }}
+                    onClick={resetAnalysis}
+                    className="flex items-center gap-2 px-4 py-2 rounded-lg bg-destructive/10 hover:bg-destructive/20 text-destructive text-sm font-medium transition-colors"
+                  >
+                    <RotateCcw className="w-4 h-4" />
+                    <span className="hidden sm:inline">Reset</span>
+                  </motion.button>
+                </>
+              )}
             </div>
           </div>
         </div>
@@ -116,6 +145,7 @@ const Index = () => {
                   messages={messages}
                   onSendMessage={sendMessage}
                   isAnalyzed={state.isAnalyzed}
+                  isConnected={isConnected}
                 />
               </div>
             </motion.div>
@@ -145,6 +175,10 @@ const Index = () => {
             <div className="grid lg:grid-cols-5 gap-6">
               {/* Left: Analysis Results */}
               <div className="lg:col-span-3 space-y-6">
+
+                {/* 🧠 Agent Reasoning (Animated) */}
+                <AgentReasoning />
+
                 {/* Column Table */}
                 {state.eda && (
                   <ColumnTable columns={state.eda.columns} rowCount={state.eda.rowCount} />
@@ -198,6 +232,7 @@ const Index = () => {
                         messages={messages}
                         onSendMessage={sendMessage}
                         isAnalyzed={state.isAnalyzed}
+                        isConnected={isConnected}
                       />
                     </div>
                   </div>

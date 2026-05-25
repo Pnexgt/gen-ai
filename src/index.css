@@ -126,16 +126,29 @@
   .gradient-primary {
     background: var(--gradient-primary);
   }
+
   .gradient-accent {
     background: var(--gradient-accent);
   }
+
   .gradient-hero {
     background: var(--gradient-hero);
   }
+
   .gradient-card {
     background: var(--gradient-card);
   }
+
   .shadow-glow {
     box-shadow: var(--shadow-glow);
+  }
+
+  /* Glassmorphism Utilities */
+  .glass {
+    @apply bg-card/60 backdrop-blur-lg border border-white/10;
+  }
+
+  .gradient-text {
+    @apply bg-clip-text text-transparent bg-gradient-to-r from-blue-400 to-cyan-400;
   }
 }

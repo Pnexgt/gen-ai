@@ -1,11 +1,12 @@
 import { useState, useRef, useEffect, useCallback } from 'react';
 
 interface UseWebSocketStreamingReturn {
-    sendMessage: (message: string) => void;
+    sendMessage: (message: string | object) => void;
     isConnected: boolean;
     currentMessage: string;
     currentIntent: string | null;
     isStreaming: boolean;
+    error: string | null;
 }
 
 export const useWebSocketStreaming = (
@@ -16,18 +17,27 @@ export const useWebSocketStreaming = (
     const [currentMessage, setCurrentMessage] = useState('');
     const [currentIntent, setCurrentIntent] = useState<string | null>(null);
     const [isStreaming, setIsStreaming] = useState(false);
+    const [error, setError] = useState<string | null>(null);
     const wsRef = useRef<WebSocket | null>(null);
 
-    useEffect(() => {
-        if (!sessionId) return;
+    // Use refs to track accumulated message state
+    const messageBufferRef = useRef('');
 
-        // Connect to WebSocket
-        const ws = new WebSocket(`ws://localhost:8000/chat/${sessionId}`);
+    useEffect(() => {
+        if (!sessionId) {
+            setIsConnected(false);
+            return;
+        }
+
+        console.log('🔌 Connecting WebSocket for session:', sessionId);
+        const wsBase = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/^http/, 'ws');
+        const ws = new WebSocket(`${wsBase}/chat/${sessionId}`);
         wsRef.current = ws;
 
         ws.onopen = () => {
             setIsConnected(true);
-            console.log('WebSocket connected to session:', sessionId);
+            setError(null);
+            console.log('✅ Connected to AI');
         };
 
         ws.onmessage = (event) => {
@@ -36,45 +46,54 @@ export const useWebSocketStreaming = (
             if (data.type === 'intent') {
                 setCurrentIntent(data.intent || null);
                 setIsStreaming(true);
+                messageBufferRef.current = '';
                 setCurrentMessage('');
             } else if (data.type === 'token') {
-                setCurrentMessage((prev) => prev + (data.content || ''));
+                if (!isStreaming) setIsStreaming(true);
+                messageBufferRef.current += data.content || '';
+                setCurrentMessage(messageBufferRef.current);
             } else if (data.type === 'complete') {
                 setIsStreaming(false);
-                const finalMessage = currentMessage;
-                const intent = currentIntent;
+                const finalMessage = messageBufferRef.current;
+                const intent = currentIntent || 'general';
 
-                // Reset for next message
+                // Reset buffer & state
+                messageBufferRef.current = '';
                 setCurrentMessage('');
                 setCurrentIntent(null);
 
-                if (finalMessage && intent) {
+                if (finalMessage) {
                     onMessageComplete(finalMessage, intent);
                 }
             } else if (data.type === 'error') {
-                console.error('WebSocket error:', data.content);
+                console.error('❌ AI Error:', data.content);
+                setError(data.content);
                 setIsStreaming(false);
             }
         };
 
-        ws.onerror = (error) => {
-            console.error('WebSocket error:', error);
+        ws.onerror = (err) => {
+            console.error('❌ Connection error:', err);
             setIsConnected(false);
+            setError('Connection failed');
         };
 
         ws.onclose = () => {
             setIsConnected(false);
-            console.log('WebSocket disconnected');
+            console.log('🔌 Disconnected');
         };
 
         return () => {
             ws.close();
         };
-    }, [sessionId, currentMessage, currentIntent, onMessageComplete]);
+    }, [sessionId, onMessageComplete]);
 
-    const sendMessage = useCallback((message: string) => {
+    const sendMessage = useCallback((message: string | object) => {
         if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(JSON.stringify({ message }));
+            const payload = typeof message === 'string' ? { message } : message;
+            wsRef.current.send(JSON.stringify(payload));
+        } else {
+            console.warn('⚠️ Cannot send: WebSocket not open');
         }
     }, []);
 
@@ -83,6 +102,7 @@ export const useWebSocketStreaming = (
         isConnected,
         currentMessage,
         currentIntent,
-        isStreaming
+        isStreaming,
+        error,
     };
 };
